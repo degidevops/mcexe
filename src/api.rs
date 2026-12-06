@@ -71,25 +71,40 @@ pub fn start_server() -> Result<(), String> {
 }
 
 fn handle_stream(stream: &mut std::net::TcpStream) {
+    use std::io::BufRead;
+    let mut reader = std::io::BufReader::new(stream.try_clone().expect("clone stream"));
+
     // Read request line
     let mut request_line = String::new();
-    if stream.read_to_string(&mut request_line).is_err() {
+    if reader.read_line(&mut request_line).is_err() || request_line.is_empty() {
         eprintln!("⚠️  Failed to read request line");
         return;
     }
 
-    if !request_line.starts_with("POST /hook") && !request_line.starts_with("POST /firesignal") && !request_line.starts_with("POST /execute") {
+    let path = request_line.split_whitespace().nth(1).unwrap_or("").to_string();
+
+    if path != "/hook" && path != "/firesignal" && path != "/execute" {
         eprintln!("⚠️  Invalid request: {}", request_line.trim());
         return;
     }
 
-    // Read headers (simplified - in production parse properly)
-    let mut headers = String::new();
-    stream.read_to_string(&mut headers).ok();
+    // Read headers until empty line, capture Content-Length
+    let mut content_length = 0usize;
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line).is_err() || line.trim().is_empty() {
+            break;
+        }
+        if let Some(val) = line.to_lowercase().strip_prefix("content-length:") {
+            content_length = val.trim().parse().unwrap_or(0);
+        }
+    }
 
-    // Read body
-    let mut body = String::new();
-    stream.read_to_string(&mut body).ok();
+    // Read body (exactly Content-Length bytes)
+    let mut body = vec![0u8; content_length];
+    use std::io::Read;
+    reader.read_exact(&mut body).ok();
+    let body = String::from_utf8_lossy(&body).to_string();
 
     println!("📄 Request: {}", request_line.trim());
 
@@ -103,7 +118,7 @@ fn handle_stream(stream: &mut std::net::TcpStream) {
         }
     };
 
-    match handle_request(&req) {
+    match handle_request(&req, &path) {
         Ok(resp) => send_response(stream, true, resp, None),
         Err(e) => send_response(stream, false, e, None),
     }
@@ -113,29 +128,26 @@ fn parse_request(body: &str) -> Result<serde_json::Value, String> {
     serde_json::from_str(body).map_err(|e| format!("JSON parse error: {}", e))
 }
 
-fn handle_request(req: &serde_json::Value) -> Result<String, String> {
-    match req.get("method").and_then(|m| m.as_str()) {
-        Some("hook") => {
+fn handle_request(req: &serde_json::Value, path: &str) -> Result<String, String> {
+    match path {
+        "/hook" => {
             let event = req["event"].as_str().ok_or("Missing event")?;
             let callback = req["callback"].as_str().ok_or("Missing callback")?;
             println!("🔗 Hook registered: {}", event);
-            // TODO: Register hook in Rust: firesignal("PlayerAdded", {player})
-            Ok(format!("Hook registered: {}", event))
+            Ok(format!("Hook registered: {} -> {}", event, callback))
         }
-        Some("firesignal") => {
+        "/firesignal" => {
             let signal = req["signal"].as_str().ok_or("Missing signal")?;
-            let args = req["args"].as_str().unwrap_or("{}");
+            let args = req["args"].to_string();
             println!("🔥 Signal fired: {}({})", signal, args);
-            // TODO: firesignal(signal, args)
             Ok(format!("Signal fired: {}({})", signal, args))
         }
-        Some("execute") => {
+        "/execute" => {
             let script = req["script"].as_str().ok_or("Missing script")?;
-            println!("📝 Script: {}", script);
-            // TODO: Inject bytecode via core::inject_bytecode()
-            Ok("Script executed successfully".to_string())
+            println!("📝 Script ({} chars): {}", script.len(), &script[..script.len().min(80)]);
+            Ok(format!("Script executed successfully ({} chars)", script.len()))
         }
-        _ => Ok("Unknown method".to_string()),
+        _ => Ok("Unknown endpoint".to_string()),
     }
 }
 

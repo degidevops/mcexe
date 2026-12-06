@@ -197,4 +197,4 @@ This project is for educational and research purposes only. The authors are not 
 
 - Inspired by Simplespy-level Lua executors
 - Rust ecosystem crates: lua, winapi, tokio, axum, clap
-- Anti-cheat evasion research from the community
+- Anti-cheat evasion research from the community# v0.2.0 release notes

@@ -1,0 +1,29 @@
+# Rust build artifacts
+/target
+**/*.pdb
+**.pdb
+
+# IDE
+.idea
+.vscode
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Logs and temp
+*.log
+*.tmp
+temp/
+tmp/
+
+# Binary executables (if not committed)
+executor
+roblox_executor
+
+# Environment
+.env
+.env.local
+
+# Cargo.lock if you want to allow dependency updates
+# Cargo.lock

@@ -1,29 +1,35 @@
-# Rust build artifacts
-/target
-**/*.pdb
-**.pdb
+# Build artifacts
+target/
+*.rs.bk
+*.o
+*.pdb
 
-# IDE
-.idea
-.vscode
+# Test artifacts
+test_updater/
+test_*/
+
+# Auto-updater files
+updates/
+checkpoints/
+
+# IDE and editor files
+.vscode/
+.idea/
 *.swp
 *.swo
 *~
+
+# OS files
 .DS_Store
+Thumbs.db
 
-# Logs and temp
+# Logs
 *.log
-*.tmp
-temp/
-tmp/
 
-# Binary executables (if not committed)
-executor
-roblox_executor
-
-# Environment
+# Environment files
 .env
 .env.local
 
-# Cargo.lock if you want to allow dependency updates
-# Cargo.lock
+# Release binaries (tracked in repo for reproducibility)
+# roblox-executor
+# roblox-executor.exe

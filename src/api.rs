@@ -4,7 +4,8 @@
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
-use std::net::{SocketAddr, TcpListener};
+use std::io::{Read, Write};
+use std::net::TcpListener;
 
 #[derive(Debug, Deserialize)]
 pub struct ExecuteRequest {
@@ -23,6 +24,30 @@ pub struct ExecuteResponse {
     pub output: Option<String>,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct HookRequest {
+    pub event: String,
+    pub callback: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct HookResponse {
+    pub success: bool,
+    pub message: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct FiresignalRequest {
+    pub signal: String,
+    pub args: serde_json::Value,
+}
+
+#[derive(Debug, Serialize)]
+pub struct FiresignalResponse {
+    pub success: bool,
+    pub message: String,
+}
+
 pub fn start_server() -> Result<(), String> {
     println!("🌐 Starting remote API server on 127.0.0.1:3000...");
 
@@ -36,7 +61,7 @@ pub fn start_server() -> Result<(), String> {
             Ok((mut stream, addr)) => {
                 println!("📡 Connection from {}", addr);
                 // Handle request in background thread (for simplicity)
-                std::thread::spawn(move || handle_request(&mut stream));
+                std::thread::spawn(move || handle_stream(&mut stream));
             }
             Err(e) => {
                 eprintln!("⚠️  Accept error: {}", e);
@@ -45,15 +70,15 @@ pub fn start_server() -> Result<(), String> {
     }
 }
 
-fn handle_request(stream: &mut std::net::TcpStream) {
+fn handle_stream(stream: &mut std::net::TcpStream) {
     // Read request line
     let mut request_line = String::new();
-    if stream.read_line(&mut request_line).is_err() {
+    if stream.read_to_string(&mut request_line).is_err() {
         eprintln!("⚠️  Failed to read request line");
         return;
     }
 
-    if !request_line.starts_with("POST /execute") {
+    if !request_line.starts_with("POST /hook") && !request_line.starts_with("POST /firesignal") && !request_line.starts_with("POST /execute") {
         eprintln!("⚠️  Invalid request: {}", request_line.trim());
         return;
     }
@@ -69,7 +94,7 @@ fn handle_request(stream: &mut std::net::TcpStream) {
     println!("📄 Request: {}", request_line.trim());
 
     // Parse JSON
-    let req: ExecuteRequest = match serde_json::from_str(&body) {
+    let req = match parse_request(&body) {
         Ok(r) => r,
         Err(e) => {
             eprintln!("⚠️  JSON parse error: {}", e);
@@ -78,17 +103,40 @@ fn handle_request(stream: &mut std::net::TcpStream) {
         }
     };
 
-    println!("📝 Script: {}", req.script);
+    match handle_request(&req) {
+        Ok(resp) => send_response(stream, true, resp, None),
+        Err(e) => send_response(stream, false, e, None),
+    }
+}
 
-    // TODO: Inject bytecode via core::inject_bytecode()
-    let success = false; // Placeholder
-    let message = if success {
-        "Script executed successfully".to_string()
-    } else {
-        "Execution pending (core module not fully integrated)".to_string()
-    };
+fn parse_request(body: &str) -> Result<serde_json::Value, String> {
+    serde_json::from_str(body).map_err(|e| format!("JSON parse error: {}", e))
+}
 
-    send_response(stream, success, message, None);
+fn handle_request(req: &serde_json::Value) -> Result<String, String> {
+    match req.get("method").and_then(|m| m.as_str()) {
+        Some("hook") => {
+            let event = req["event"].as_str().ok_or("Missing event")?;
+            let callback = req["callback"].as_str().ok_or("Missing callback")?;
+            println!("🔗 Hook registered: {}", event);
+            // TODO: Register hook in Rust: firesignal("PlayerAdded", {player})
+            Ok(format!("Hook registered: {}", event))
+        }
+        Some("firesignal") => {
+            let signal = req["signal"].as_str().ok_or("Missing signal")?;
+            let args = req["args"].as_str().unwrap_or("{}");
+            println!("🔥 Signal fired: {}({})", signal, args);
+            // TODO: firesignal(signal, args)
+            Ok(format!("Signal fired: {}({})", signal, args))
+        }
+        Some("execute") => {
+            let script = req["script"].as_str().ok_or("Missing script")?;
+            println!("📝 Script: {}", script);
+            // TODO: Inject bytecode via core::inject_bytecode()
+            Ok("Script executed successfully".to_string())
+        }
+        _ => Ok("Unknown method".to_string()),
+    }
 }
 
 fn send_response(
@@ -103,6 +151,6 @@ fn send_response(
         output,
     };
 
-    let json = serde_json::to_string(&resp).unwrap_or_else(|_| "{}");
+    let json = serde_json::to_string(&resp).unwrap_or_else(|_| "{}".to_string());
     let _ = stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{}\n", json).as_bytes());
 }

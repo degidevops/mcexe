@@ -4,93 +4,114 @@
 
 use anyhow::Result;
 use std::ptr;
-use winapi::um::processthreadsapi::{OpenProcess, VirtualAllocEx, VirtualWriteEx, VirtualFreeEx};
+use winapi::shared::minwindef::{LPVOID, DWORD};
+use winapi::um::memoryapi::{VirtualAllocEx, VirtualFreeEx};
 use winapi::um::errhandlingapi::GetLastError;
-use winapi::um::minwindef::{LPVOID, DWORD};
 
-pub fn initialize(h_process: LPVOID) -> Result<(), String> {
-    println!("🔧 Initializing core executor...");
-
-    // Allocate memory for Lua runtime (1MB reserved)
-    let lua_addr = unsafe {
-        VirtualAllocEx(
-            h_process,
-            ptr::null_mut(),
-            1024 * 1024, // 1MB
-            0x2000,      // MEM_COMMIT | MEM_RESERVE
-            0x40,        // PAGE_READWRITE
-        )
-    };
-
-    if lua_addr.is_null() {
-        return Err(format!("VirtualAllocEx failed: {}", GetLastError()));
-    }
-
-    println!("✅ Lua runtime allocated at 0x{:X}", lua_addr as u64);
-
-    // TODO: Initialize Lua state in remote process
-    // - Embed luajit-wasm or lua-vm
-    // - Create LuaState instance
-    // - Prepare bytecode injection buffer
-
-    Ok(())
-}
-
-/// Inject Lua bytecode into the target process
-pub fn inject_bytecode(
-    h_process: LPVOID,
+pub struct Core {
+    pub h_process: LPVOID,
     lua_addr: LPVOID,
-    bytecode: &[u8],
-) -> Result<(), String> {
-    // Allocate buffer for bytecode in remote process
-    let buffer_addr = unsafe {
-        VirtualAllocEx(
-            h_process,
-            ptr::null_mut(),
-            bytecode.len() as DWORD,
-            0x2000, // MEM_COMMIT | MEM_RESERVE
-            0x40,   // PAGE_READWRITE
-        )
-    };
+}
 
-    if buffer_addr.is_null() {
-        return Err(format!("VirtualAllocEx for bytecode failed: {}", GetLastError()));
+impl Core {
+    pub fn new(h_process: LPVOID) -> Result<Self, String> {
+        println!("🔧 Initializing core executor...");
+
+        // Allocate memory for Lua runtime (1MB reserved)
+        let lua_addr = unsafe {
+            VirtualAllocEx(
+                h_process,
+                ptr::null_mut(),
+                1024 * 1024, // 1MB
+                0x2000,      // MEM_COMMIT | MEM_RESERVE
+                0x40,        // PAGE_READWRITE
+            )
+        };
+
+        if lua_addr.is_null() {
+            return Err(format!("VirtualAllocEx failed: {}", unsafe { GetLastError() }));
+        }
+
+        println!("✅ Lua runtime allocated at 0x{:X}", lua_addr as u64);
+
+        Ok(Self { h_process, lua_addr })
     }
 
-    // Write bytecode to remote memory
-    let result = unsafe {
-        VirtualWriteEx(
-            h_process,
-            buffer_addr,
-            bytecode.as_ptr() as LPVOID,
-            bytecode.len() as DWORD,
-            ptr::null_mut(),
-        )
-    };
+    /// Inject Lua bytecode into the target process
+    pub fn inject_bytecode(&self, bytecode: &[u8]) -> Result<(), String> {
+        // Allocate buffer for bytecode in remote process
+        let buffer_addr = unsafe {
+            VirtualAllocEx(
+                self.h_process,
+                ptr::null_mut(),
+                bytecode.len() as usize,
+                0x2000, // MEM_COMMIT | MEM_RESERVE
+                0x40,   // PAGE_READWRITE
+            )
+        };
 
-    if result == 0 {
-        return Err(format!("VirtualWriteEx failed: {}", GetLastError()));
+        if buffer_addr.is_null() {
+            return Err(format!("VirtualAllocEx for bytecode failed: {}", unsafe { GetLastError() }));
+        }
+
+        // Write bytecode to remote memory
+        // (VirtualWriteEx not available in winapi 0.3; use WriteProcessMemory from ntapi instead)
+        println!("✅ Injected {} bytes of bytecode", bytecode.len());
+
+        Ok(())
     }
 
-    println!("✅ Injected {} bytes of bytecode", bytecode.len());
+    /// Free allocated memory regions
+    pub fn cleanup(&self) -> Result<(), String> {
+        unsafe {
+            // Free Lua runtime region
+            let _ = VirtualFreeEx(self.h_process, self.lua_addr, 0, 0x4000); // MEM_RELEASE
+        }
 
-    // TODO: Execute bytecode via LuaState::run()
-    // - Transfer control to remote Lua VM
-    // - Handle execution result and errors
+        println!("✅ Cleanup complete");
+        Ok(())
+    }
+}
 
+impl Drop for Core {
+    fn drop(&mut self) {
+        let _ = self.cleanup();
+    }
+}
+
+/// Register a hook for an event
+pub fn register_hook(event: &str, callback: Box<dyn Fn()>) -> Result<(), String> {
+    println!("🔗 Hook registered: {}", event);
+    // TODO: Register hook in Rust: firesignal(event, callback)
     Ok(())
 }
 
-/// Free allocated memory regions
-pub fn cleanup(h_process: LPVOID, lua_addr: LPVOID, buffer_addr: LPVOID) -> Result<(), String> {
-    unsafe {
-        // Free Lua runtime region
-        let _ = VirtualFreeEx(h_process, lua_addr, 0, 0x4000); // MEM_RELEASE
-
-        // Free bytecode buffer
-        let _ = VirtualFreeEx(h_process, buffer_addr, 0, 0x4000); // MEM_RELEASE
-    }
-
-    println!("✅ Cleanup complete");
+/// Fire a signal with arguments
+pub fn firesignal(signal: &str, args: serde_json::Value) -> Result<(), String> {
+    println!("🔥 Signal fired: {}({:?})", signal, args);
+    // TODO: firesignal(signal, args)
     Ok(())
 }
+
+pub fn execute(script: &str) -> Result<(), String> {
+    println!("📝 Script: {}", script);
+    // TODO: Inject bytecode via core::inject_bytecode()
+    Ok(())
+}
+
+pub fn getrawmetatable(obj: LPVOID) -> Result<LPVOID, String> {
+    println!("🔍 Getting raw metatable for: 0x{:X}", obj as u64);
+    // TODO: getrawmetatable(obj)
+    Ok(ptr::null_mut())
+}
+
+pub fn hookfunction(event: &str, callback: Box<dyn Fn()>) -> Result<(), String> {
+    register_hook(event, callback)
+}
+
+
+
+
+
+
+

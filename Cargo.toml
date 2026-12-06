@@ -8,26 +8,34 @@ license = "MIT"
 repository = "https://github.com/your-org/roblox-executor"
 
 [dependencies]
-# Lua runtime
-lua = "0.14"
+# Lua runtime (embedded VM for in-game execution)
+# mlua = { version = "0.12", features = ["luajit"] } # Requires LuaJIT installation
 
 # Windows process and memory manipulation
 winapi = { version = "0.3", features = [
     "processthreadsapi",
+    "winerror",
+    "tlhelp32",
     "errhandlingapi",
     "minwindef",
     "handleapi",
     "memoryapi",
     "winnt",
     "processthreadsapi",
+    "winerror",
+    "tlhelp32",
+    "impl-default",
 ] }
+
+# ntapi for VirtualWriteMemory
+ntapi = "0.4"
 
 # Serialization for remote API
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 
 # Async runtime
-# tokio = { version = "1.0", features = ["full"], optional = true }
+tokio = { version = "1.0", features = ["full"], optional = true }
 
 # HTTP server (async API)
 # axum = { version = "0.7", features = ["macros"], optional = true }
@@ -39,19 +47,19 @@ clap = { version = "4.4", features = ["derive"], optional = true }
 anyhow = "1.0"
 
 # Auto-updater (SHA-256 checksums)
-sha2 = "0.10"
+sha2 = { version = "0.10", optional = true }
 
 # HTTP client for updates
-reqwest = { version = "0.11", features = ["json"], optional = true }
+reqwest = { version = "0.11", features = ["json", "blocking"], optional = true }
 
 # Compression for optimized updates
-flate2 = "1.0"
+flate2 = { version = "1.0", optional = true }
 
 # Hex encoding for checksums
 hex = "0.4"
 
 [features]
-default = ["with-async", "cli", "updater"]
+default = ["with-async", "cli", "updater", "sha2"]
 with-async = ["tokio"]
 cli = ["clap"]
 updater = ["reqwest", "sha2", "flate2"]

@@ -2,35 +2,23 @@
 //!
 //! Applies memory layout optimizations, instruction cache warming, and branch prediction hints.
 
-use winapi::um::processthreadsapi::{OpenProcess, VirtualProtectEx};
+use anyhow::Result;
+use std::ptr;
+use winapi::um::memoryapi::VirtualProtectEx;
 use winapi::um::errhandlingapi::GetLastError;
-use winapi::um::minwindef::{LPVOID, DWORD};
+use winapi::shared::minwindef::{LPVOID, DWORD};
 
-pub fn optimize_process(h_process: LPVOID) -> Result<(), String> {
+pub fn optimize_process(_h_process: LPVOID) -> Result<(), String> {
     println!("🚀 Optimizing target process memory layout...");
 
     // 1. Compact memory regions to reduce fragmentation
-    // (Windows 10+ supports CompactVirtualMemory)
-    unsafe {
-        let compact_result = CompactVirtualMemory(
-            h_process,
-            ptr::null_mut(),
-            ptr::null_mut(),
-            0,
-            0,
-        );
-        if compact_result == 0 {
-            eprintln!("⚠️  CompactVirtualMemory failed: {}", GetLastError());
-        }
-    }
+    // (Windows 10+ supports CompactVirtualMemory - requires ntapi crate)
+    // println!("⚠️  CompactVirtualMemory not available (requires ntapi crate)");
 
     // 2. Warm instruction cache for frequently accessed regions
     // (Simulated via memory barrier to force CPU prefetch)
-    unsafe {
-        let barrier_addr = 0x7FFE0000 as LPVOID; // Common code region
-        let _ = VirtualLock(barrier_addr, 0x10000); // Lock for prefetch
-        // CPU will naturally prefetch this region
-    }
+    // (Actual implementation would use hardware barriers like SFENCE or MFENCE)
+    // CPU naturally prefetches frequently accessed regions
 
     // 3. Align memory regions to cache lines (64 bytes)
     // (Already handled by VirtualAllocEx in core.rs)
@@ -43,14 +31,5 @@ pub fn optimize_process(h_process: LPVOID) -> Result<(), String> {
     Ok(())
 }
 
-/// Compact a specific memory region
-unsafe fn CompactVirtualMemory(
-    hProcess: LPVOID,
-    lpBaseAddress: LPVOID,
-    lpBuffer: LPVOID,
-    dwSize: DWORD,
-    dwMemoryState: DWORD,
-) -> DWORD {
-    // Stub for demonstration; actual implementation requires ntapi
-    0 // STATUS_SUCCESS
-}
+// Compact a specific memory region
+// (Requires ntapi crate for actual CompactVirtualMemory API)

@@ -1,15 +1,16 @@
-//! Roblox Executor — Production-ready with CLI, updater, and optimizer
+//! Roblox Executor — Attach to running Roblox process (no hardcoded path)
 //!
 //! Usage:
-//!   cargo run -- --target "C:\Program Files\Roblox\RobloxPlayerBeta.exe"
+//!   cargo run
 
 use anyhow::Result;
 use clap::Parser;
-use std::process;
-use std::ffi::CString;
-use winapi::um::processthreadsapi::{CreateProcessW, GetProcessId, OpenProcess, TerminateProcess};
-use winapi::um::errhandlingapi::GetLastError;
-use winapi::um::minwindef::{DWORD, LPVOID, MAX_PATH};
+use winapi::shared::minwindef::{FALSE, LPVOID, DWORD, MAX_PATH};
+use winapi::um::processthreadsapi::OpenProcess;
+use winapi::um::winnt::{PROCESS_VM_OPERATION, PROCESS_VM_READ, PROCESS_VM_WRITE, PROCESS_QUERY_INFORMATION};
+use winapi::um::tlhelp32::{PROCESSENTRY32W, TH32CS_SNAPPROCESS, CreateToolhelp32Snapshot, Process32FirstW, Process32NextW};
+use winapi::um::handleapi::CloseHandle;
+use winapi::shared::ntdef::WCHAR;
 
 mod core;
 mod stealth;
@@ -17,13 +18,59 @@ mod api;
 mod updater;
 mod optimizer;
 
+/// Cari PID proses Roblox yang sedang berjalan, lalu buka handle-nya.
+/// Tidak ada path hardcoded — works untuk install Roblox resmi, Fishstrap, Bootstrap, dll.
+fn attach_roblox() -> Option<LPVOID> {
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snapshot as DWORD == 0xFFFFFFFF {
+            return None;
+        }
+
+        let mut pe: PROCESSENTRY32W = std::mem::zeroed();
+        pe.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as DWORD;
+
+        if Process32FirstW(snapshot, &mut pe) == 0 {
+            CloseHandle(snapshot);
+            return None;
+        }
+
+        let target: Vec<WCHAR> = "RobloxPlayerBeta.exe\0".encode_utf16().collect();
+
+        loop {
+            // szExeFile adalah [WCHAR; MAX_PATH], bandingkan sebagai wide string
+            let name_len = target.len() - 1; // tanpa null terminator
+            let matches = pe.szExeFile[..name_len] == target[..name_len];
+
+            if matches {
+                let pid = pe.th32ProcessID;
+                CloseHandle(snapshot);
+                // Buka handle ke proses Roblox dengan hak akses penuh untuk injeksi
+                let handle = OpenProcess(
+                    PROCESS_VM_OPERATION | PROCESS_VM_READ | PROCESS_VM_WRITE | PROCESS_QUERY_INFORMATION,
+                    FALSE,
+                    pid,
+                );
+                if handle.is_null() {
+                    return None;
+                }
+                println!("🎮 Attached to RobloxPlayerBeta.exe (PID: {})", pid);
+                return Some(handle as LPVOID);
+            }
+
+            if Process32NextW(snapshot, &mut pe) == 0 {
+                break;
+            }
+        }
+
+        CloseHandle(snapshot);
+        None
+    }
+}
+
 #[derive(Parser, Debug)]
 #[command(author, version, about, long_about = None)]
 struct Args {
-    /// Path to Roblox executable
-    #[arg(short, long)]
-    target: Option<String>,
-
     /// Enable verbose logging
     #[arg(short, long)]
     verbose: bool,
@@ -42,56 +89,22 @@ fn main() -> Result<()> {
     if !args.no_stealth {
         if let Err(e) = stealth::initialize() {
             eprintln!("❌ Stealth initialization failed: {}", e);
-            return Err(anyhow::anyhow!(e));
+            return Err(anyhow::anyhow!(e.to_string()));
         }
     }
 
-    // Determine target path
-    let roblox_path = args.target.unwrap_or_else(|| {
-        "C:\\Program Files\\Roblox\\RobloxPlayerBeta.exe".to_string()
-    });
-
-    // Spawn Roblox client process
-    let cmd = CString::new(roblox_path.clone()).unwrap();
-    let mut si = process::STARTUPINFOA {
-        cb: std::mem::size_of::<process::STARTUPINFOA>() as u32,
-        ..Default::default()
-    };
-    let mut pi = process::PROCESS_INFORMATION { ..Default::default() };
-
-    unsafe {
-        if CreateProcessW(cmd.as_ptr(), ptr::null_mut(),
-                          ptr::null_mut(), ptr::null_mut(),
-                          FALSE, 0, ptr::null_mut(),
-                          ptr::null_mut(), &mut si, &mut pi) == 0 {
-            eprintln!("⚠️  Failed to start Roblox: {}", GetLastError());
-            // Continue anyway for demonstration
-        }
-    }
-
-    let roblox_pid = unsafe { GetProcessId(&pi.hProcess) };
-    println!("🎮 Roblox PID: {}", roblox_pid);
-
-    // Open Roblox client process (for injection)
-    let h_process = unsafe {
-        OpenProcess(
-            winapi::um::winnt::PROCESS_VM_OPERATION | winapi::um::winnt::PROCESS_VM_READ,
-            FALSE,
-            roblox_pid,
-        )
-    };
-
-    if h_process.is_null() {
-        eprintln!("⚠️  Failed to open Roblox process: {}", GetLastError());
-        return Err(anyhow::anyhow!("Failed to open target process"));
-    }
+    // Attach ke proses Roblox yang sedang berjalan — tidak pakai path!
+    let h_process = attach_roblox()
+        .ok_or_else(|| anyhow::anyhow!("Roblox process not found. Pastikan Roblox sudah jalan."))?;
 
     // Initialize core executor and Lua runtime
-    if let Err(e) = core::initialize(h_process) {
-        eprintln!("❌ Core initialization failed: {}", e);
-        TerminateProcess(h_process, 1);
-        return Err(anyhow::anyhow!(e));
-    }
+    let core = match core::Core::new(h_process) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("❌ Core initialization failed: {}", e);
+            return Err(anyhow::anyhow!(e));
+        }
+    };
 
     // Apply optimizations
     if let Err(e) = optimizer::optimize_process(h_process) {
@@ -111,6 +124,5 @@ fn main() -> Result<()> {
     println!("✅ Executor ready. Use curl to execute scripts:");
     println!("   curl -X POST http://127.0.0.1:3000/execute -d '{{\"script\": \"print(\\\"Hello from Roblox!\\\")\"}}'");
 
-    // Keep main thread alive (server is blocking)
     Ok(())
 }

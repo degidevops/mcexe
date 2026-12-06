@@ -4,7 +4,7 @@
 
 The executor consists of three main components:
 
-1. **Injector** — Spawns and attaches to the Roblox client process.
+1. **Auto-Attach** — Scans running processes via Toolhelp snapshot, finds `RobloxPlayerBeta.exe` by name (no hardcoded path), opens handle by PID via `OpenProcess`. Works for any Roblox installation (official, Fishstrap, Bootstrap, etc.).
 2. **Lua Runtime** — Embedded Lua VM in the remote process for script execution.
 3. **Remote API** — Local HTTP/WebSocket server for dynamic script injection.
 
@@ -50,6 +50,7 @@ Injector Process Memory:
 - **Choice 1: Rust over C++** — Better memory safety, easier cross-platform build.
 - **Choice 2: luajit-wasm over lua-vm** — Faster JIT, better performance for in-game scripts.
 - **Choice 3: 127.0.0.1 binding** — Reduces network scan risk, simpler implementation.
+- **Choice 4: Attach by process name (not path)** — `CreateToolhelp32Snapshot` + `Process32FirstW/NextW` to find `RobloxPlayerBeta.exe`, then `OpenProcess` by PID. This works regardless of install location (official AppData, Fishstrap custom dir, Bootstrap, etc.). No hardcoded paths.
 
 ## Future Expansion
 

@@ -8,7 +8,8 @@ A production-grade, stealthy Roblox Lua executor capable of real in-game script 
 
 ## Features
 
-- ✅ **Real In-Game Execution**: Inject Lua scripts directly into Roblox client process
+- ✅ **Auto-Attach by Process**: Deteksi otomatis proses `RobloxPlayerBeta.exe` via Toolhelp snapshot — tanpa hardcoded path, works untuk semua jenis instalasi (resmi, Fishstrap, Bootstrap)
+- ✅ **Real In-Game Execution**: Inject Lua scripts langsung ke proses Roblox
 - ✅ **Memory Hooks**: Native hooks for game state manipulation (PlayerAdded, PlayerRemoving, etc.)
 - ✅ **Stealth Mode**: Signature-free code, randomized memory addresses, minimal logging
 - ✅ **Remote API**: HTTP/WebSocket endpoints for dynamic script execution (127.0.0.1 only)
@@ -34,11 +35,12 @@ cd roblox-executor
 # Build release binary
 cargo build --release
 
-# Run with default Roblox path
+# Run — executor akan otomatis attach ke proses Roblox yang sedang berjalan
+# Tidak perlu path! Works untuk install resmi, Fishstrap, Bootstrap, dll.
 cargo run --release
 
-# Run with custom target path
-cargo run --release -- --target "C:\Program Files\Roblox\RobloxPlayerBeta.exe" --verbose
+# Debug tanpa stealth
+cargo run --release -- --no-stealth --verbose
 ```
 
 ### Execute Scripts via API
@@ -72,7 +74,7 @@ curl -X POST http://127.0.0.1:3000/execute \
 
 | Module    | Responsibility                                |
 |-----------|-----------------------------------------------|
-| `main.rs` | CLI parsing, orchestration, startup sequence  |
+| `main.rs` | CLI parsing, auto-attach ke proses Roblox (by PID, bukan path), orchestration |
 | `core.rs` | Process injection, memory allocation, Lua runtime |
 | `stealth.rs` | Anti-cheat evasion, randomized addresses   |
 | `api.rs`  | HTTP endpoints for script execution          |
@@ -158,6 +160,7 @@ See [DEVELOPMENT.md](DEVELOPMENT.md) for:
 ## Release Notes
 
 ### v0.2.0 (Current)
+- **Auto-attach by process**: Tidak lagi pakai hardcoded path. Executor sekarang scan semua proses via `CreateToolhelp32Snapshot`, cari `RobloxPlayerBeta.exe`, lalu `OpenProcess` by PID. Works untuk semua lokasi instalasi (AppData resmi, Fishstrap, Bootstrap, dll.)
 - Added auto-updater with SHA-256 verification
 - Added runtime optimizer for memory layout improvements
 - Added comprehensive test suite (12+ tests)

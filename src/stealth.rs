@@ -48,10 +48,9 @@ pub fn is_safe_address(addr: u64) -> bool {
 
 /// Obfuscate a string by XORing with seed (simple obfuscation)
 pub fn obfuscate_string(s: &str, seed: u64) -> String {
-    s.bytes()
-        .map(|b| b ^ (seed as u8))
-        .collect::<Vec<u8>>()
-        .into_iter()
+    s.chars()
+        .map(|c| (c as u32) ^ (seed as u32))
+        .filter_map(|c| char::from_u32(c))
         .collect()
 }
 

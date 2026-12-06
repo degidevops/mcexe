@@ -5,7 +5,7 @@
 use anyhow::Result;
 use sha2::{Sha256, Digest};
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -21,7 +21,10 @@ pub fn check_for_updates() -> Result<()> {
 
     // Fetch latest release metadata (async in production)
     let latest_release = fetch_latest_release()?;
-    let latest_version = latest_release.tag_name.trim_start_matches('v');
+    let latest_version = latest_release[&"tag_name"]
+        .as_str()
+        .unwrap_or("unknown")
+        .trim_start_matches('v');
 
     println!("  Latest version: {}", latest_version);
 
@@ -34,11 +37,11 @@ pub fn check_for_updates() -> Result<()> {
 
     // Download compressed update
     let update_path = format!("{}/v{}.tar.xz", UPDATE_DIR, latest_version);
-    download_update(&latest_release.assets[0].browser_download_url, &update_path)?;
+    download_update(&latest_release[&"assets"][0][&"browser_download_url"].as_str().unwrap_or(""), &update_path)?;
 
     // Validate checksum
     let checksum_file = format!("{}/checksums.txt", UPDATE_DIR);
-    if let Err(e) = verify_checksum(&update_path, &checksum_file) {
+    if let Err(e) = verify_file_checksum(&update_path, &checksum_file) {
         eprintln!("❌ Checksum verification failed: {}", e);
         fs::remove_file(&update_path).ok();
         return Err(anyhow::anyhow!(e));
@@ -64,9 +67,13 @@ fn download_update(url: &str, path: &str) -> Result<()> {
     let total = response.content_length().unwrap_or(0);
     let mut downloaded = 0;
 
-    while let Some(chunk) = response.chunk() {
-        file.write_all(&chunk)?;
-        downloaded += chunk.len();
+    let mut buffer = [0u8; 8192];
+    while let Ok(n) = response.read(&mut buffer) {
+        if n == 0 {
+            break;
+        }
+        file.write_all(&buffer[..n])?;
+        downloaded += n;
         println!("  Downloaded {}/{} bytes", downloaded, total);
     }
 
@@ -74,7 +81,7 @@ fn download_update(url: &str, path: &str) -> Result<()> {
     Ok(())
 }
 
-fn verify_checksum(file_path: &str, checksum_file: &str) -> Result<()> {
+fn verify_file_checksum(file_path: &str, checksum_file: &str) -> Result<()> {
     let mut file = File::open(file_path)?;
     let mut buffer = Vec::new();
     file.read_to_end(&mut buffer)?;
@@ -87,9 +94,9 @@ fn verify_checksum(file_path: &str, checksum_file: &str) -> Result<()> {
 
     let checksums = fs::read_to_string(checksum_file)?;
     let expected = checksums.lines()
-        .find(|line| line.starts_with(&path.replace('\\', "/")))
+        .find(|line| line.starts_with(&file_path.replace('\\', "/")))
         .and_then(|line| line.split_whitespace().nth(1))
-        .ok_or_else(|| anyhow::anyhow!("No checksum found for {}", path))?;
+        .ok_or_else(|| anyhow::anyhow!("No checksum found for {}", file_path))?;
 
     if computed_hash != expected {
         return Err(anyhow::anyhow!("Checksum mismatch: expected {}, got {}", expected, computed_hash));

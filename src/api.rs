@@ -6,6 +6,18 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
 use std::net::TcpListener;
+use std::sync::{Arc, Mutex, OnceLock};
+
+// Global core handle supaya endpoint /execute bisa eksekusi script sungguhan di Roblox
+static CORE: OnceLock<Arc<Mutex<crate::core::Core>>> = OnceLock::new();
+
+pub fn set_core(core: Arc<Mutex<crate::core::Core>>) {
+    let _ = CORE.set(core);
+}
+
+pub fn get_core() -> Option<Arc<Mutex<crate::core::Core>>> {
+    CORE.get().cloned()
+}
 
 #[derive(Debug, Deserialize)]
 pub struct ExecuteRequest {
@@ -48,7 +60,8 @@ pub struct FiresignalResponse {
     pub message: String,
 }
 
-pub fn start_server() -> Result<(), String> {
+pub fn start_server(core: Arc<Mutex<crate::core::Core>>) -> Result<(), String> {
+    set_core(core);
     println!("🌐 Starting remote API server on 127.0.0.1:3000...");
 
     let listener = TcpListener::bind("127.0.0.1:3000")
@@ -145,7 +158,15 @@ fn handle_request(req: &serde_json::Value, path: &str) -> Result<String, String>
         "/execute" => {
             let script = req["script"].as_str().ok_or("Missing script")?;
             println!("📝 Script ({} chars): {}", script.len(), &script[..script.len().min(80)]);
-            Ok(format!("Script executed successfully ({} chars)", script.len()))
+            // Eksekusi sungguhan ke proses Roblox via core
+            if let Some(core) = get_core() {
+                match core.lock().unwrap().execute_script(script) {
+                    Ok(msg) => Ok(msg),
+                    Err(e) => Err(e),
+                }
+            } else {
+                Err("Core not initialized".to_string())
+            }
         }
         _ => Ok("Unknown endpoint".to_string()),
     }

@@ -25,6 +25,10 @@ winapi = { version = "0.3", features = [
     "winerror",
     "tlhelp32",
     "impl-default",
+    "libloaderapi",
+    "psapi",
+    "synchapi",
+    "winbase",
 ] }
 
 # ntapi for VirtualWriteMemory

@@ -1,62 +1,73 @@
-# PLAN.md — Roadmap mcexe Roblox Executor
+# mcexe — Execution Plan & Roadmap
 
-Status: **2026-12-07** · Branch: `master` · Repo: github.com/degidevops/mcexe
+**Build Target:** `RobloxPlayerBeta.exe` version-a6be0dc9d0dd480e (Fishstrap/official)  
+**GitHub:** https://github.com/degidevops/mcexe → push to **origin master**
 
-## Tujuan
+## Current State (as of 2026-12-08)
 
-Attach ke `RobloxPlayerBeta.exe` yang berjalan dan mengeksekusi script Luau
-**nyata di dalam game** (contoh acceptance: `loadstring(game:HttpGet('https://raw.githubusercontent.com/DarkNetworks/Infinite-Yield/main/latest.lua'))()`),
-stealth terhadap Byfron/Hyperion, tanpa hardcoded path instalasi.
+### ✅ Completed
+1. **Process-based attachment**: No hardcoded paths; Toolhelp snapshot → OpenProcess on PID only. Works for official, Fishstrap, Bootstrap installs.
+2. **Offset-based symbol resolution**: Verified community offsets for exact build:
+   - Luau_Load: RVA 0x23990E0 (prolog `48 89 54 24 10...`) ✅ readable/RX
+   - LuaVM_Load: RVA 0x10D7E90 (stack cookie, 12-arg) ✅ readable/RX
+   - GetGlobalState/GetLuaState: RVA 0x1EE7C00 ✅ readable/RX
+3. **Chunked pattern scanner**: Fixed ReadProcessMemory mid-module failure; scan_pattern_parallel uses 4MB + 64KB sub-chunk fallback with overlap.
+4. **Heap lua_State acquisition**: scan_lua_state_all() finds ~8 candidates (tt ≤ 20, top/global/ci nonzero).
+5. **HTTP API /execute**: POST JSON → core.execute_script() via global OnceLock<Arc<Mutex<Core>>>.
 
-## Phase 0 — Fondasi ✅ SELESAI
+### ⚠️ Blocked
+1. **Thread hijack hangs**: SetThreadContext succeeds but thread never completes Luau_Load/LuaVM_Execute (status byte stuck at 0). Root cause unclear — possibly infinite loop in load function or crash without write.
+2. **No visible execution proof**: No print() output, GUI creation, or console log verified inside Roblox yet.
 
-- [x] Struktur proyek Rust (core/api/scanner/stealth/optimizer/updater)
-- [x] Build & 10 unit test lulus
-- [x] Auto-attach by process name (Toolhelp snapshot, PID-based)
-- [x] HTTP API 127.0.0.1:3000 (`/execute`, `/hook`, `/firesignal`) + body parsing
-- [x] Stealth: tanpa CreateRemoteThread, tanpa DLL, tanpa RWX besar
+## Key Research Findings (Saved for Context)
 
-## Phase 1 — Riset Eksekusi ✅ SELESAI
+### Signature vs Offset Decision
+- User selected option C: automatic signature scanner over hardcoded signatures.
+- RbxStu-V2 dev branch provides verbatim IDA signatures but our build uses offsets from `Internal_Offsets_Thorioum.hpp`. Both viable; offsets more stable per version string.
 
-- [x] Dump modul & peta readabilitas live (Hyperion: ~75MB/148MB NOACCESS-encrypted)
-- [x] Buktikan signature RbxStu-V2 2024 tidak cocok → scanner signature tidak andal
-- [x] Identifikasi build user: Fishstrap `version-a6be0dc9d0dd480e` == versi
-      terbaru di repo offset komunitas → **offset-based resolution**
-- [x] Verifikasi prolog live: `Luau_Load 0x23990E0`, `Luau_Execute 0x23AB400`,
-      `GetGlobalState 0x1EE7C00`, `LuaVM_Load 0x10D7E90`, `gContext 0x861C4E8`
-- [x] Heuristic heap scan kandidat `lua_State` (8 kandidat ditemukan)
+### Hyperion Awareness
+- ~75MB/148MB of module is PAGE_NOACCESS + high-entropy encrypted (random bytes). External static scanning returns None or garbage. Readable RX pages are safe to call from shellcode once running in-process.
 
-## Phase 2 — Eksekusi Nyata 🔄 SEDANG BERJALAN
+### lua_State Acquisition Paths Investigated
+1. **External pointer chasing** (.data slots at 0x8F17A58/0x8A07518): Reads uninit/garbage patterns; unreliable without internal decryption knowledge.
+2. **Heap scan**: Current approach — reliable, found candidates earlier in session.
+3. **TLS extraction from hijacked thread**: Not yet implemented but planned fallback.
 
-- [x] `LuauSyms::resolve()` via offset komunitas (bukan signature)
-- [x] Shellcode pipeline: `Luau_Load(L, chunkname, src, size, 0)` → `Luau_Execute(L)`
-- [x] Thread hijack: Suspend → SetContext(RIP=shell, RCX=param) → Resume → poll status
-- [x] Fix bug `Core.pid = 0` (OpenThread dapat TID sistem, err=87) — PID kini
-      diteruskan dari `attach_roblox()` ke `Core::new(h, pid)`
-- [ ] **Live test end-to-end**: `print("hello")` terlihat di console Roblox
-      → lalu Infinite Yield script user
-- [ ] Validasi/backup lua_State: kalau kandidat heap salah → pakai jalur
-      `gContext`/ScriptContext (`gContext 0x861C4E8` → SC2LS) atau TLS_Slot_get
-- [ ] Roblox tidak crash, tanpa kick dari anti-cheat setelah eksekusi
+### Execution Path Candidates
+- Primary: Luau_Load(L, "=[mcexe]", src, size) → test eax → LuaVM_Execute/LuaD_rawrunprotected.
+- Alternative if hanging persists: luaD_rawrununprotected (offset 0x237AE50) for safer protected execution in shellcode.
 
-## Phase 3 — Executor API 📅 BERIKUTNYA
+## Open Objectives & Next Steps
 
-- [ ] `getrawmetatable`, `hookfunction`, `firesignal` untuk script eksternal
-- [ ] `game:HttpGet` support via environment Roblox (udhr attr) — perlu
-      instance `HttpService`/`getgenv` yang benar di state
-- [ ] Output capture: hasil `print` dikembalikan ke HTTP API response
+### Phase 1: Stabilize Hijack Execution
+- [ ] Debug thread hang with extended timeout + log tailing; try LuaVM_Load instead of Luau_Load entry point.
+- [ ] Implement luaD_rawrununprotected call inside shellcode as safer alternative to direct execute.
+- [ ] Verify status byte transitions (0→1→2) via remote read after hijack completes.
 
-## Phase 4 — Keamanan & Rilis 📅
+### Phase 2: Visible Script Execution
+- [ ] Test with minimal script: `print(1+1)` — check executor.log for any output or crash indicators.
+- [ ] Test GUI creation: `local h = Instance.new("TextLabel"); h.Parent = game.Players.LocalPlayer.PlayerGui` — verify in-game appearance.
 
-- [ ] Audit stealth final: no suspicious RWX, thread asli Roblox, timing wajar
-- [ ] Auto-update offset: cek repo komunitas saat versi Fishstrap berubah
-- [ ] CI/CD + docs final, tag release v0.2.0
+### Phase 3: Commit & Push Cycle (after successful run)
+- [ ] Run full test suite: `cargo build --release && cargo test`.
+- [ ] Update docs if needed based on final execution path chosen.
+- [ ] Commit with conventional message → push to origin master.
 
-## Risiko Aktif
+## Architecture Notes for Contributors
 
-| Risiko | Mitigasi |
-|---|---|
-| Kandidat lua_State salah → crash Roblox | Validasi via gContext/SC2LS chain sebagai fallback |
-| Versi Roblox berubah → offset basi | Auto-cek versi Fishstrap vs repo offset komunitas |
-| Page NOACCESS terpanggil shellcode | Hanya panggil fungsi RX-verified (Luau_Load/Execute) |
-| Thread yang dihijack sedang critical section | Pilih thread wait-state (bisa via SuspendThread count check) |
+### Core Modules
+| File | Responsibility |
+|------|----------------|
+| src/main.rs | CLI, auto-attach by process name (PID), orchestration |
+| src/core.rs | Symbol resolution via offsets, shellcode build, hijack pipeline |
+| src/scanner.rs | Chunked pattern scanning, heap lua_State scan, VirtualQueryEx regions |
+| src/api.rs | HTTP server 127.0.0.1:3000 (`/execute` → core.execute_script()) |
+
+### Critical Offsets (version-a6be0dc9d0dd480e)
+- Luau_Load: 0x23990E0, LuaVM_Load: 0x10D7E90, GetGlobalState: 0x1EE7C00
+- luaD_rawrunprotected: 0x237AE50 (safer execute path alternative)
+
+### Stealth Considerations
+- Thread hijack preferred over CreateRemoteThread for lower detection profile.
+- All execution in RAM; no disk writes; minimal heap allocation during shellcode runtime.
+

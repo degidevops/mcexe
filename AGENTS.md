@@ -21,10 +21,11 @@ attach_roblox() → Core::new(hProcess) → execute_script(src):
   └─ hijack_and_run(): suspend thread → SetThreadContext(RIP=shell) → resume
 ```
 
-## Current Status (as of 2026-12-08)
-- ✅ Docs: ARCHITECTURE.md + README updated with offset-based pipeline.
-- ✅ Code committed & pushed to GitHub at commit 834e20b (`feat: implement offset-based symbol resolution...`).
-- ⚠️ Hijack path hangs during Luau_Load/LuaVM_Execute — status byte stuck at 0. No visible script execution yet.
+## Current Status (as of 2026-12-09)
+- ✅ v0.3.0 cleanup (in this push): honest timeout error (no fake panic-string read), removed unfinished `luaD_rawrununprotected` no-op fallback + misleading comments, added GUI verification scripts (`scripts/verify_execution.*`) + `tests/gui_test.rs`, `Cargo.toml` version 0.3.0.
+- ✅ Build green (`cargo build --release`).
+- ⚠️ Hijack path still hangs — status byte stuck at 0xFF (30s timeout). No visible in-game execution yet.
+- ⚠️ Heap-scanned `lua_State` is resolved but unused by shellcode (SC2LS TLS path still TODO).
 
 ## Key Open Objectives
 1. m01654: Live in-game script run (print() or GUI test) via thread hijack.

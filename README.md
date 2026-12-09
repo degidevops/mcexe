@@ -1,9 +1,17 @@
-# mcexe — Roblox Executor (Rust)
+# mcexe — Roblox Executor (Rust) v0.3.0
 
 **Target:** `RobloxPlayerBeta.exe` version-a6be0dc9d0dd480e (Fishstrap/official). Offset-based symbol resolution + heap lua_State acquisition via thread hijack.
 
 - GitHub: https://github.com/degidevops/mcexe → push to **origin master**
 - Build test: `cargo build --release && cargo test`
+
+## v0.3.0 Changes
+- Extended hijack timeout from 10s to 30s; honest timeout error (no fake panic-string read)
+- Removed unfinished `luaD_rawrununprotected` fallback path (was a no-op stub) and misleading comments — the direct `Luau_Load`+`Luau_Execute` shellcode path remains the only working path
+- Added GUI verification scripts (`scripts/verify_execution.{bat,sh,ps1}`) + `tests/gui_test.rs` — real in-game checks, not unit tests
+- `Cargo.toml` version bumped to 0.3.0
+
+> ⚠️ Known state: thread hijack still hangs (status byte stuck at 0xFF). No visible in-game execution yet — see AGENTS.md open objectives.
 
 ## Quick Start
 

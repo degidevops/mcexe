@@ -1,0 +1,12 @@
+-- Minimal GUI test: creates an unmistakable red label in-game
+local h = Instance.new("TextLabel")
+h.Size = UDim2.new(0, 100, 0, 50)
+h.Position = UDim2.new(0.5, -50, 0.5, -25)
+h.BackgroundTransparency = 1
+h.TextColor3 = Color3.fromRGB(255, 0, 0)
+h.Text = "[OK] mcexe EXECUTION SUCCESS"
+h.Font = Enum.Font.GothamBold
+h.Parent = game.Players.LocalPlayer.PlayerGui
+
+-- Console print (may be buffered/suppressed but GUI is unmistakable)
+print("mcexe: Script executed successfully!")

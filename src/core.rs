@@ -2,7 +2,7 @@
 //!
 //! Teknik Byfron-safe (tidak membuat thread baru, tidak ada page RWX besar):
 //!   1. Scan memori untuk lua_State kandidat (heuristic, tanpa pattern versi)
-//!   2. VirtualAllocEx block RW kecil untuk parameter (lua_State*, script)
+//!   2. VirtualAllocEx block RW kecil untuk parameter (script, chunkname, status)
 //!   3. Hijack thread Roblox yang sedang menunggu (SuspendThread → set RIP ke
 //!      stub → ResumeThread). Stub memanggil luau_load + lua_pcall, lalu
 //!      restore context dan kembali seperti tidak terjadi apa-apa.
@@ -57,7 +57,7 @@ impl Core {
     pub fn set_pid(&mut self, pid: DWORD) { self.pid = pid; }
 
     /// Execute a Lua script inside the attached Roblox process (thread hijack).
-    /// `load`/`pcall` = alamat fungsi Luau di modul RobloxPlayerBeta.exe.
+    /// `load_func`/`pcall_func` = alamat fungsi Luau di modul RobloxPlayerBeta.exe.
     pub fn execute_script(&self, script: &str) -> Result<String, String> {
         println!("🚀 execute_script ({} chars) via thread hijack...", script.len());
 
@@ -87,9 +87,11 @@ impl Core {
             return Err(format!("VirtualAllocEx(shell) failed: {}", unsafe { GetLastError() }));
         }
 
-        // 5. Isi parameter block: [0x00]=script, [0x804]=size, [0x810]=chunkname "=[mcexe]"
-        //    lua_State tidak lagi dari heap-scan — shellcode mengambilnya via
-        //    TLS_Slot_get(gs:[0x58]) → ScriptContext → +0x4C0 (SC2LS, resep Thorioum).
+        // 5. Isi parameter block: [0x08]=script, [0x804]=size, [0x810]=chunkname "=[mcexe]"
+        //    Catatan jujur: shellcode saat ini TIDAK memakai lua_State yang di-resolve
+        //    via heap-scan — ia memanggil Luau_Load + Luau_Execute dengan argumen
+        //    chunkname/src/size saja. Path SC2LS (TLS_Slot_get → ScriptContext → +0x4C0)
+        //    masih TODO (lihat AGENTS.md).
         let mut pbuf = vec![0u8; PARAM_SIZE];
         let sb = script.as_bytes();
         let n = sb.len().min(OFF_STATUS - OFF_SCRIPT - 8);
@@ -100,7 +102,7 @@ impl Core {
         // status byte = 0xFF (belum selesai)
         pbuf[OFF_STATUS] = 0xFF;
 
-        // 6. Shellcode: use heap-based lua_State
+        // 6. Shellcode: param block (r12 = param) → Luau_Load + Luau_Execute
         let sc = build_shellcode(param as u64, shell as u64, syms.state, syms.load, syms.pcall);
 
         // 7. Tulis keduanya
@@ -181,7 +183,7 @@ impl Core {
             }
 
             // Tunggu status byte di param[OFF_STATUS] berubah dari 0xFF
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
             loop {
                 let mut status = [0u8; 1];
                 let mut r: usize = 0;
@@ -194,7 +196,11 @@ impl Core {
                     });
                 }
                 if std::time::Instant::now() > deadline {
-                    return Err("Timeout menunggu script selesai (10s)".to_string());
+                    // Status tetap 0xFF: shellcode tidak selesai (hang di load/execute,
+                    // atau thread yang dihijack tidak benar-benar menjalankan shellcode).
+                    // Belum ada cara andal membaca pesan panic dari dalam game —
+                    // biarkan error jujur tanpa tebakan.
+                    return Err("Timeout menunggu script selesai (30s). Status stuck at 0xFF.".to_string());
                 }
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
@@ -290,13 +296,13 @@ fn find_first_pattern(h: LPVOID, base: u64, size: u32, pats: &[Vec<Option<u8>>])
     None
 }
 
-/// x64 stub. rcx = param block. Ketika thread dihijack, RIP = shell.
-/// Stub: L=[rcx]; luau_load(L, script, NULL, 0); if ok: lua_pcall(L, 0, 0, 0)
-/// Tulis status ke [rcx+OFF_STATUS], lalu infinite-loop? Tidak — stub harus
-/// PULANG ke caller lama. Karena hijack RIP secara langsung, stub melompat
-/// kembali ke saved original RIP yang kita simpan di param block offset 0x8.
-/// Thorioum pipeline: TLS_Slot_get(gs:[0x58]) → ScriptContext → +0x4C0 (SC2LS) → lua_State
-fn build_shellcode(param: u64, shell: u64, lua_state: u64, load: u64, pcall: u64) -> Vec<u8> {
+/// x64 stub. r12 = param block (diisi oleh caller via context thread).
+/// Ketika thread dihijack, RIP = shell. Stub memanggil Luau_Load + Luau_Execute
+/// via load/pcall, lalu tulis status ke [r12+OFF_STATUS], lalu jmp balik ke
+/// original RIP yang disimpan di param block offset 0x900.
+/// Catatan: lua_State (heap-scan) TIDAK dipakai oleh shellcode saat ini —
+/// path SC2LS (TLS_Slot_get(gs:[0x58]) → ScriptContext → +0x4C0) masih TODO.
+fn build_shellcode(_param: u64, _shell: u64, _lua_state: u64, load: u64, pcall: u64) -> Vec<u8> {
     // [DEBUG] status=0 (started)
     let mut c = Vec::new();
     c.extend_from_slice(&[0x49, 0xC6, 0x84, 0x24, 0x00, 0x08, 0x00, 0x00, 0x00]);
